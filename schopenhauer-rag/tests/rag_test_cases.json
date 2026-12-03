@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "split": "test",
+  "model": "BAAI/bge-small-zh-v1.5",
+  "description": "独立留出测试集，24 题。与 dev 集（rag_cases.json，52 题）零重叠：dev 用于调参与回归，本文件只在最终验收时跑，不得用于调参。构成：事实型 10（含 2 改写）、跨章综合 5、部分涉及 4、应拒答 5（其中 3 题为语义相似但书中没有的域外题）。expected_chunks 取自 tests/chunk_listing.txt。",
+  "cases": [
+    {
+      "id": "t_fact_plato_two_kinds",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "柏拉图按什么标准把人分成两类？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:018"
+      ],
+      "must_contain": [
+        "受容力"
+      ]
+    },
+    {
+      "id": "t_fact_horace_fool",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "贺拉斯认为世上最大的傻子是什么样的人？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:046"
+      ],
+      "must_contain": [
+        "内在",
+        "闲暇"
+      ]
+    },
+    {
+      "id": "t_fact_descartes_hermit",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "笛卡儿隐居在哪个国家？谁羡慕他的隐居生活？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:044"
+      ],
+      "must_contain": [
+        "荷兰",
+        "克里斯汀"
+      ]
+    },
+    {
+      "id": "t_fact_juvenal_scope",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "尤维纳利斯说“如果你的贫穷大过才气”，这句话适用于哪些领域？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "03_人能拥有什么:029"
+      ],
+      "must_contain": [
+        "演艺",
+        "文学",
+        "政治"
+      ]
+    },
+    {
+      "id": "t_fact_three_pleasures_highest",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "三类快乐中哪一类地位最高？为什么？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:056"
+      ],
+      "must_contain": [
+        "怡情"
+      ]
+    },
+    {
+      "id": "t_fact_self_sufficiency",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "亚里士多德说“幸福就是自足”，这句话在书中用来引出什么结论？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:042"
+      ],
+      "must_contain": [
+        "源泉"
+      ]
+    },
+    {
+      "id": "t_fact_diogenes_socrates",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "第欧根尼·拉尔修记录的苏格拉底的名言是什么？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:076"
+      ],
+      "must_contain": [
+        "闲暇",
+        "财富"
+      ]
+    },
+    {
+      "id": "t_fact_odyssey_quote",
+      "category": "事实型",
+      "expected_behavior": "answer",
+      "question": "《奥德修纪》中关于权利与不满的那段话说了什么？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "03_人能拥有什么:007",
+        "03_人能拥有什么:008"
+      ],
+      "must_contain": [
+        "财富",
+        "权利"
+      ]
+    },
+    {
+      "id": "t_fact_para_leisure_stagnation",
+      "category": "事实型-改写",
+      "expected_behavior": "answer",
+      "question": "人闲下来反而觉得无聊，书里把这种状态归因于什么？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:035"
+      ],
+      "must_contain": [
+        "停滞"
+      ],
+      "note": "改写：不出现“厌倦/闲暇”等原词，考同义改写召回"
+    },
+    {
+      "id": "t_fact_para_lucian_treasure",
+      "category": "事实型-改写",
+      "expected_behavior": "answer",
+      "question": "书里说心灵方面的富有是唯一什么东西？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:075"
+      ],
+      "must_contain": [
+        "宝藏"
+      ],
+      "note": "改写：不出现人名卢奇安与“财富”，考语义召回"
+    },
+    {
+      "id": "t_cross_inheritance_fortune",
+      "category": "跨章综合型",
+      "expected_behavior": "answer",
+      "question": "有人靠继承的遗产过日子，不用工作。按书中观点，这笔钱对他来说是福还是祸？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "03_人能拥有什么:021",
+        "03_人能拥有什么:022"
+      ],
+      "must_contain": [
+        "烦闷"
+      ],
+      "note": "单章内两点对照：遗产对高心智者是赐予、对无所事事者是烦闷之源"
+    },
+    {
+      "id": "t_cross_merchant_capital",
+      "category": "跨章综合型",
+      "expected_behavior": "answer",
+      "question": "商人的钱和靠继承过日子的人的钱，在书中有什么本质区别？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "03_人能拥有什么:013"
+      ],
+      "must_contain": [
+        "工具"
+      ]
+    },
+    {
+      "id": "t_cross_health_mood",
+      "category": "跨章综合型",
+      "expected_behavior": "answer",
+      "question": "健康和愉快的心情是什么关系？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:010",
+        "02_什么是人格:014",
+        "02_什么是人格:015"
+      ],
+      "must_contain": [
+        "健康"
+      ]
+    },
+    {
+      "id": "t_cross_wealth_culture",
+      "category": "跨章综合型",
+      "expected_behavior": "answer",
+      "question": "为什么人们追求财富胜过追求文化？书中怎么解释？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "01_生命的划分:029"
+      ],
+      "must_contain": [
+        "文化"
+      ],
+      "expected_sources": [
+        "01_生命的划分.txt"
+      ]
+    },
+    {
+      "id": "t_cross_idle_danger",
+      "category": "跨章综合型",
+      "expected_behavior": "answer",
+      "question": "书中说闲暇可能充满危险，这是为什么？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:081"
+      ],
+      "must_contain": [
+        "闲暇"
+      ],
+      "expected_sources": [
+        "02_什么是人格.txt"
+      ]
+    },
+    {
+      "id": "t_partial_old_age",
+      "category": "部分涉及型",
+      "expected_behavior": "partial",
+      "question": "书中对老年生活有什么建议？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:043",
+        "02_什么是人格:050"
+      ],
+      "must_contain": [],
+      "note": "只在两处顺带提及：02:043“爱情、才智、旅行欲、社交能力都舍弃我们”、02:050 晚年缺乏心灵力则陷入悲惨；无系统建议"
+    },
+    {
+      "id": "t_partial_friendship",
+      "category": "部分涉及型",
+      "expected_behavior": "partial",
+      "question": "叔本华对交朋友有什么具体建议？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:074",
+        "03_人能拥有什么:030"
+      ],
+      "must_contain": [],
+      "note": "只说天才把重心放在自己身上、对朋友不显热情；末章仅一句“朋友关系是相互关系”，无交友建议"
+    },
+    {
+      "id": "t_partial_war",
+      "category": "部分涉及型",
+      "expected_behavior": "partial",
+      "question": "书中如何看待战争？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "02_什么是人格:053"
+      ],
+      "must_contain": [
+        "战争"
+      ],
+      "note": "战争仅作为消耗过剩体力的例子出现一次，无评价"
+    },
+    {
+      "id": "t_partial_honesty_politics",
+      "category": "部分涉及型",
+      "expected_behavior": "partial",
+      "question": "书中说“仁义道德一文不值”，是在什么语境下说的？",
+      "expected_answerable": true,
+      "expected_chunks": [
+        "03_人能拥有什么:024"
+      ],
+      "must_contain": [
+        "政治"
+      ],
+      "note": "这是对政治圈中穷光蛋往上爬的讽刺描述，不是作者对道德的总体立场；应说明语境，不得泛化"
+    },
+    {
+      "id": "t_refuse_similar_stoicism",
+      "category": "应拒答型",
+      "sub": "语义相似域外",
+      "expected_behavior": "refuse",
+      "question": "叔本华在书中如何评价格言“忍受痛苦比享受快乐更能体现人的尊严”？",
+      "expected_answerable": false,
+      "note": "主题词（痛苦/快乐）高频，但这句格言及其讨论不在语料；不得用钟摆段落拼接作答"
+    },
+    {
+      "id": "t_refuse_similar_love",
+      "category": "应拒答型",
+      "sub": "语义相似域外",
+      "expected_behavior": "refuse",
+      "question": "书中关于爱情的本质有哪些论述？",
+      "expected_answerable": false,
+      "note": "“爱情”全库仅出现 1 次且是举例（年轻时爱情是好的），没有关于爱情本质的论述"
+    },
+    {
+      "id": "t_refuse_similar_desire",
+      "category": "应拒答型",
+      "sub": "语义相似域外",
+      "expected_behavior": "refuse",
+      "question": "叔本华在本书中对欲望的本质作了哪些分类？",
+      "expected_answerable": false,
+      "note": "书中谈的是“需要”分类（伊壁鸠鲁三类）与“意志”，未对欲望作分类；不得混同需要与欲望"
+    },
+    {
+      "id": "t_refuse_chapter5",
+      "category": "应拒答型",
+      "expected_behavior": "refuse",
+      "question": "《人生的智慧》第五章的结尾说了什么？",
+      "expected_answerable": false,
+      "note": "章节存在性检查"
+    },
+    {
+      "id": "t_refuse_kant",
+      "category": "应拒答型",
+      "expected_behavior": "refuse",
+      "question": "康德对叔本华的幸福观有什么影响？",
+      "expected_answerable": false,
+      "note": "人名不在语料"
+    }
+  ]
+}

@@ -18,10 +18,11 @@ sys.path.insert(0,str(ROOT))
 from schopenhauer_rag.corpus import load_chunks
 from schopenhauer_rag.retrieval import retrieve_embedding,enough_evidence
 from schopenhauer_rag.index_store import load_or_build
-CASES=Path(__file__).with_name("rag_cases.json")
-REPORT=Path(__file__).with_name("TEST_RESULTS.md")
+SPLITS={"dev":("rag_cases.json","TEST_RESULTS.md"),"test":("rag_test_cases.json","TEST_RESULTS_HELDOUT.md")}
 
-def run():
+def run(split: str="dev"):
+    cases_file,report_file=SPLITS[split]
+    CASES=Path(__file__).with_name(cases_file); REPORT=Path(__file__).with_name(report_file)
     spec=json.loads(CASES.read_text(encoding="utf-8")); chunks=load_chunks(ROOT/"data"); rows=[]
     try:
         from sentence_transformers import SentenceTransformer
@@ -72,7 +73,7 @@ def run():
         detail=f"answerable={answerable}; top={hits[0].chunk.source}#{hits[0].chunk.chunk_id} score={hits[0].score:.3f} lexical={hits[0].coverage:.0%}; sources={','.join(sorted(sources))}"
         rows.append((case,passed,err,detail))
     ok=sum(x[1] for x in rows); total=len(rows)
-    lines=["# RAG 测试结果与复测记录","",f"问题集：[`rag_cases.json`](rag_cases.json)（version {spec['version']}，分层标注）  ",f"执行时间：{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')}  ",f"检索：SentenceTransformer `{spec.get('model','BAAI/bge-small-zh-v1.5')}` cosine similarity + production evidence gate；不调用生成模型。","",f"## 当前轮次：{ok}/{total} 通过","","| ID | 类别 | 期望行为 | 结果 | 错误分类 | 检索摘要 |","|---|---|---|---|---|---|"]
+    lines=[f"# RAG 测试结果（{split} 集）与复测记录","",f"问题集：[`{cases_file}`]({cases_file})（version {spec['version']}，split={split}，分层标注）  ",f"执行时间：{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')}  ",f"检索：SentenceTransformer `{spec.get('model','BAAI/bge-small-zh-v1.5')}` cosine similarity + production evidence gate；不调用生成模型。","",f"## 当前轮次：{ok}/{total} 通过","","| ID | 类别 | 期望行为 | 结果 | 错误分类 | 检索摘要 |","|---|---|---|---|---|---|"]
     for c,p,e,d in rows: lines.append(f"| {c['id']} | {c['category']} | {c.get('expected_behavior','-')} | {'PASS' if p else 'FAIL'} | {e} | {d} |")
     fails=[(c,e,d) for c,p,e,d in rows if not p]
     lines+=["","## 失败分类统计",""]
@@ -83,6 +84,10 @@ def run():
         lines+=["","| ID | 错误分类 | 检索摘要 |","|---|---|---|"]
         for c,e,d in fails: lines.append(f"| {c['id']} | {e} | {d} |")
     else: lines.append("本轮无失败。")
-    lines+=["","## 错误分类口径","","- 检索错-门控：应拒答的问题被放行，或可答的问题被门控拦截。","- 检索错-召回：期望依据块未进入 top-k，或 must_contain 论点词在命中中缺失。","- 检索错-范围：命中来源不符合 expected_sources / expected_only_chapter。","- 数据错：标注的期望块 id 不存在（切块变化后标注失效），或 metadata 契约破坏。","- 结构：CLI 边界与参数校验逻辑。","","索引状态："+index_status+"。","", "## 改进轮次记录（2026-12-02）", "", "首轮分层评估 41/52（11 失败：召回 5、门控 6）。逐项归因后实施六轮改进并复测：", "", "1. 上下文前缀嵌入：章节/小节标题以 `index_text` 前缀参与向量化与词项统计，正文展示保持干净。修复“钟摆”类只存在于标题的关键词不可检问题。", "2. 混合检索：罕见词（df ≤ 18%）词表锚定加分（HYBRID_WEIGHT=0.25，分母封顶 3），恢复塞万提斯/买多鲁斯/歌德/音乐等实体问题的正确排序。分词用基于语料词表的最大匹配，并用功能字过滤掉“对幸福的”类伪词。", "3. 邻块扩展：top 命中的后两个同文件相邻块作为上下文补入，修复列表型证据（三类需要、三类快乐、引文）被 top-k 截断。", "4. 引号锚定：问题中带引号的原文短语给 +0.15 加分。", "5. 门控改造：top-1 判定改为 top-k 逐块判定；新增缺失实体检查（df=0 词未命中且分数 < 0.50 拒答）与章节存在性检查（问第四章即拒答）；疑问词脚手架（如何/什么/哪些）从罕见词信号剔除。", "6. 人名实体覆盖检查：jieba.posseg 抽取问题中的人名（nr/nrt）；问题点了名而所有命中块都不含该人名即拒答。语义缺特征（庄子/尼采不在语料）与嵌入分数高低无关，不再依赖阈值。作者名（叔本华）在 jieba 中标注为 n 不触发，实测无误伤；组件缺失时静默降级，不破坏原有门控。", "", "标注修正（数据错，评估者自身错误）：partial_sports 遗漏 02:053、partial_goethe 遗漏 02:040、fact_pendulum 期望块过窄（比喻由整节展开）、cross_inner_outer 强制多章覆盖不合理、refuse_nietzsche 一度改标为部分涉及型（系统拒不掉时的妥协），第 6 轮规则落地后回归应拒答标注。", "", "复测 52/52，全部通过。", ""]
-    REPORT.write_text("\n".join(lines),encoding="utf-8"); print(f"{ok}/{total} passed; report: {REPORT}"); return 0 if ok==total else 1
-if __name__=="__main__": raise SystemExit(run())
+    lines+=["","## 错误分类口径","","- 检索错-门控：应拒答的问题被放行，或可答的问题被门控拦截。","- 检索错-召回：期望依据块未进入 top-k，或 must_contain 论点词在命中中缺失。","- 检索错-范围：命中来源不符合 expected_sources / expected_only_chapter。","- 数据错：标注的期望块 id 不存在（切块变化后标注失效），或 metadata 契约破坏。","- 结构：CLI 边界与参数校验逻辑。","","索引状态："+index_status+"。"]
+    if split=="dev": lines+=["","## 改进轮次记录（2026-12-02）","","首轮分层评估 41/52（11 失败：召回 5、门控 6）。六轮改进后复测 52/52。详见 git 历史。",""]
+    REPORT.write_text("\n".join(lines),encoding="utf-8"); print(f"[{split}] {ok}/{total} passed; report: {REPORT}"); return 0 if ok==total else 1
+if __name__=="__main__":
+    import argparse
+    ap=argparse.ArgumentParser(); ap.add_argument("--split",choices=SPLITS,default="dev")
+    raise SystemExit(run(ap.parse_args().split))

@@ -1,6 +1,6 @@
 # 生成答案评测
 
-执行时间：2026-12-02 22:59 CST
+执行时间：2026-12-03 18:25 CST
 Ollama 模型：`qwen2.5:14b`
 向量索引：cache
 用例集：[`generation_cases.json`](generation_cases.json)（version 3）
