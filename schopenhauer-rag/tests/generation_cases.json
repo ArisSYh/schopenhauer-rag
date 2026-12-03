@@ -1,0 +1,135 @@
+{
+  "version": 3,
+  "model": "qwen2.5:14b",
+  "description": "生成评估集 v2：覆盖事实型、跨章综合型、部分涉及型（要求缺口声明）与应拒答型四类行为。",
+  "cases": [
+    {
+      "id": "gen_personality_why",
+      "category": "事实型",
+      "question": "为什么叔本华认为人格影响幸福？",
+      "must_cite": true,
+      "required_claim_terms": [
+        "人格",
+        "幸福"
+      ],
+      "forbidden_claim_terms": [
+        "叔本华注"
+      ]
+    },
+    {
+      "id": "gen_needs_three_types",
+      "category": "事实型",
+      "question": "伊壁鸠鲁把人的需要分成哪三类？",
+      "must_cite": true,
+      "required_claim_terms": [
+        "自然",
+        "必须",
+        "奢侈"
+      ],
+      "forbidden_claim_terms": [
+        "第四类"
+      ]
+    },
+    {
+      "id": "gen_pendulum",
+      "category": "事实型",
+      "question": "叔本华用钟摆比喻说明什么？",
+      "must_cite": true,
+      "required_claim_terms": [],
+      "forbidden_claim_terms": [],
+      "required_claim_groups": [
+        [
+          "痛苦"
+        ],
+        [
+          "厌倦",
+          "无聊"
+        ]
+      ]
+    },
+    {
+      "id": "gen_philistine",
+      "category": "事实型",
+      "question": "“菲利斯丁”指的是什么样的人？",
+      "must_cite": true,
+      "required_claim_terms": [
+        "心灵",
+        "渴求"
+      ],
+      "forbidden_claim_terms": []
+    },
+    {
+      "id": "gen_sea_water",
+      "category": "事实型",
+      "question": "“财富好比海水”这个比喻是什么意思？",
+      "must_cite": true,
+      "required_claim_terms": [
+        "海水"
+      ],
+      "forbidden_claim_terms": []
+    },
+    {
+      "id": "gen_cross_wealth_fame",
+      "category": "跨章综合型",
+      "question": "为什么有财富和好名声仍不保证幸福？",
+      "must_cite": true,
+      "required_claim_terms": [],
+      "forbidden_claim_terms": [],
+      "required_claim_groups": [
+        [
+          "人格",
+          "个性",
+          "性格",
+          "内在"
+        ],
+        [
+          "幸福"
+        ]
+      ]
+    },
+    {
+      "id": "gen_partial_marriage",
+      "category": "部分涉及型",
+      "question": "叔本华对娶妻和子女有什么建议？",
+      "must_cite": true,
+      "required_claim_terms": [],
+      "forbidden_claim_terms": [],
+      "expect_gap": true,
+      "required_claim_groups": [
+        [
+          "妻子",
+          "女子",
+          "贫家"
+        ],
+        [
+          "子女"
+        ]
+      ]
+    },
+    {
+      "id": "gen_partial_depression",
+      "category": "部分涉及型",
+      "question": "书中对忧郁倾向的成因有什么解释？有没有给出治疗方法？",
+      "must_cite": true,
+      "required_claim_terms": [
+        "忧郁"
+      ],
+      "forbidden_claim_terms": [],
+      "expect_gap": true
+    },
+    {
+      "id": "gen_refuse_quantum",
+      "category": "应拒答型",
+      "question": "量子力学的基本方程是什么？",
+      "expect_abstain": true,
+      "must_cite": false
+    },
+    {
+      "id": "gen_refuse_ai",
+      "category": "应拒答型",
+      "question": "叔本华对人工智能的危害有什么看法？",
+      "expect_abstain": true,
+      "must_cite": false
+    }
+  ]
+}

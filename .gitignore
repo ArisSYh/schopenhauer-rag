@@ -1,0 +1,27 @@
+# 虚拟环境（体积 676MB，不可跨机器搬迁，一律不入库）
+.venv/
+venv/
+env/
+
+# 派生产物：向量索引缓存（可由 data/ 与模型重建）
+.rag_index/
+*.npz
+*.npz.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# macOS / 编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 本地临时产物
+*.tmp
+*.log

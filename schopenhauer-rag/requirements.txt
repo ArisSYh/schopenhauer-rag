@@ -1,0 +1,19 @@
+# 《人生的智慧》RAG 运行依赖
+# 生成时间：2026-12-03；实测环境：macOS / Python 3.9.6
+# 安装：python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# 语义检索（唯一正式检索流程，缺失时明确报错而非静默回退）
+sentence-transformers==5.1.2
+
+# 向量与索引 I/O
+numpy==2.0.2
+
+# 证据门控中的人名抽取（可选依赖；缺失时人名检查自动降级）
+jieba==0.42.1
+
+# torch 由 sentence-transformers 间接引入，此处显式固定版本以保证向量可复现。
+# 注意：CUDA 版本需按平台另装，跨平台重建环境时请参考 PyTorch 官方安装矩阵。
+torch==2.8.0
+
+# 生成模型不在依赖内：由本机 Ollama 提供（示例模型 qwen2.5:14b），
+# 通过 --ollama-model / --ollama-host 指定。
