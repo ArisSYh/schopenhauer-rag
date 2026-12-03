@@ -15,8 +15,14 @@ from schopenhauer_rag.corpus import load_chunks
 from schopenhauer_rag.retrieval import retrieve_embedding,enough_evidence
 from schopenhauer_rag.generation import build_prompt,ask_with_citation_check
 from schopenhauer_rag.index_store import load_or_build
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from gap_detector import gap_statements
 SPEC=Path(__file__).with_name('generation_cases.json'); REPORT=Path(__file__).with_name('GENERATION_RESULTS.md')
 GAP_MARKERS=["未提及","没有提及","未涉及","缺口","有限","并未","无法从","不在书","没有明确","极少","零星","没有给出","没有展开","未提供","没有具体","没有专门","没有讨论","没有涉及","没有直接","未直接"]
+# Gap assertions on fully covered questions are graded in two tiers (see
+# tests/gap_detector.py): a hard assertion ("缺口：…", "证据没有提及…") is a
+# defect; a soft hedge ("有限") is only a warning, because such words also
+# occur inside the book's own sentences and inside legitimate quotations.
 
 def run():
  spec=json.loads(SPEC.read_text(encoding='utf-8')); host='http://localhost:11434'
@@ -29,10 +35,11 @@ def run():
   REPORT.write_text(f"# 生成答案评测\n\n状态：BLOCKED（无法访问 Ollama 或模型未安装）\n\n原因：`{e}`\n\n执行时间：{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')}\n",encoding='utf-8'); print('BLOCKED:',e); return 2
  chunks=load_chunks(ROOT/'data'); from sentence_transformers import SentenceTransformer
  model=SentenceTransformer('BAAI/bge-small-zh-v1.5',local_files_only=True); vec,status=load_or_build(ROOT/'.rag_index/chunks.npz',chunks,model,'BAAI/bge-small-zh-v1.5')
- rows=[]
+ rows=[]; soft_gap=[]
  for case in spec['cases']:
   hits=retrieve_embedding(case['question'],chunks,3,'BAAI/bge-small-zh-v1.5',model=model,chunk_vectors=vec)
   gated=enough_evidence(hits,'embedding',question=case['question'],chunks=chunks)
+  retried=False
   if not gated:
    answer=''; passed=case.get('expect_abstain',False); err='生成错-拒答' if not passed else '通过'
   elif case.get('expect_abstain'):
@@ -60,6 +67,13 @@ def run():
     if not any(t in answer for t in group): fail('生成错-论点')
    if any(t in answer for t in case.get('forbidden_claim_terms',[])): fail('生成错-论点')
    if case.get('expect_gap') and not any(m in answer for m in GAP_MARKERS): fail('生成错-缺口')
+   # Fully covered question: a gap assertion means the model told the reader
+   # a sourced answer is unsourced. Quotation content is excluded (quoting
+   # the book's own "我没有提到妻子与子女" is not a gap statement).
+   if not case.get('expect_gap'):
+    hard,soft=gap_statements(answer)
+    if hard: fail('生成错-虚假缺口')
+    elif soft: soft_gap.append((case['id'],soft[0]))
   if retried and passed: err='通过（经重试）'
   rows.append((case,passed,err,answer))
  ok=sum(p for _,p,_,_ in rows); lines=['# 生成答案评测','',f"执行时间：{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')}",f"Ollama 模型：`{spec['model']}`",f"向量索引：{status}",f"用例集：[`generation_cases.json`](generation_cases.json)（version {spec['version']}）",'',f'## 结果：{ok}/{len(rows)} 通过','','| ID | 类别 | 结果 | 错误分类 | 答案 / 说明 |','|---|---|---|---|---|']
@@ -71,6 +85,10 @@ def run():
  if fails:
   for c,e,a in fails: lines.append(f"- {c['id']}（{e}）")
  else: lines.append('本轮无失败。')
- lines += ['', '## 评估口径', '', '自动检查答案是否包含引用、引用是否属于检索命中来源、是否包含必要论点词及禁用内容，以及部分涉及型问题是否声明了证据缺口（关键词近似匹配，需人工复核）。语义正确性仍需人工复核；LLM 自动指标不等于事实正确证明。','']
+ lines+=['','## 弱缺口措辞（不计入失败，供人工复核）','']
+ if soft_gap:
+  for cid,s in soft_gap: lines.append(f'- {cid}：{s}')
+ else: lines.append('无。')
+ lines += ['', '## 评估口径', '', '自动检查：引用是否解析到本次检索证据（与 CLI 同一校验器，拒绝拼接/区间/越界编号）、必要论点词与禁用内容、部分涉及型是否声明缺口，以及完整可答题是否出现虚假缺口声明（硬级判失败，软级仅记录）。证据缺口判定基于句式关键词，需人工复核；LLM 自动指标不等于事实正确证明。','']
  REPORT.write_text('\n'.join(lines),encoding='utf-8'); print(f'{ok}/{len(rows)} passed'); return 0 if ok==len(rows) else 1
 if __name__=='__main__': raise SystemExit(run())

@@ -85,7 +85,28 @@ def build_prompt(question: str, hits: list[Hit]) -> str:
         label = location or "正文"
         entries.append(f"[{i}] [{ref}]（{label}）\n{h.chunk.text}")
     evidence="\n\n".join(entries)
-    return f"""你是《人生的智慧》前三章的文本问答助手。仅依据下列证据回答，不得用常识补足书中观点。先直接回答，再解释；每个关键论断必须在同一句或紧邻句末标注证据编号，编号必须与证据列表完全一致，例如 [{example_id}]；禁止使用区间写法（如 001-004），每次引用一个编号。引用编号必须逐字复制证据条目标题中的完整编号，禁止拼接不同条目的文件名与编号，禁止引用未出现在证据列表中的编号。引用必须来自下方证据，不能编造页码或来源。明确区分作者正文与注释。证据只能覆盖问题的一部分时，只回答被覆盖的部分，并明确说明缺口在哪里，禁止推测未覆盖的内容。证据完全不足时说明缺口，不猜测。\n\n问题：{question}\n\n证据：\n{evidence}"""
+    # Rules are grouped so the model can tell "what to do" from "when to say
+    # so". The gap clause is deliberately conditional: the earlier wording
+    # ("evidence only covers part → state the gap") read as a standing
+    # instruction and made the model append a gap sentence even to fully
+    # covered answers. Now a gap statement is required only when the question
+    # asks for something the evidence does not contain, and forbidden
+    # otherwise.
+    return f"""你是《人生的智慧》前三章的文本问答助手。请仅依据下列证据回答，不得用常识或书中其他部分补足。
+
+回答要求：
+1. 先直接回答问题，再作解释。不要复述题目，不要添加与问题无关的内容。
+2. 每个关键论断必须在同一句或紧邻句末标注证据编号，例如 [{example_id}]。
+3. 编号必须逐字复制证据条目中给出的编号；每次只引用一个编号，禁止区间写法（如 001-004），禁止拼接不同条目的文件名与编号，禁止引用证据列表之外的编号。
+4. 明确区分作者正文与注释（叔本华注、译者注等）；注释不能作为作者观点的证据。
+5. 不要以"缺口""证据没有提及"等套话收尾。证据已覆盖问题所问的内容时，不得声明缺口。
+   但若问题由多个子问题组成（例如同时问"成因"和"治疗方法"），而证据只覆盖其中一部分，必须明确指出未覆盖的是哪一个子问题，并只回答被覆盖的部分。
+6. 证据完全不足以回答时，直接说明无法从书中找到依据，不要猜测。
+
+问题：{question}
+
+证据：
+{evidence}"""
 
 def ask_ollama(prompt: str, model_name: str, host: str) -> str:
     # temperature=0: evaluation requires reproducible decoding; sampling noise
