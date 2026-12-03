@@ -43,14 +43,18 @@ python3 -m venv .venv
 - **邻块扩展**：top 命中的后两个同文件相邻块作为上下文补入，修复列表型证据（三类需要）被 top-k 截断。
 - **证据门控**：top-k 逐块判定（任一块通过即可），检查词项覆盖、注释压制、缺失实体（df=0 词未命中且低分拒答）、章节存在性（问第四章即拒答）与人名覆盖（jieba.posseg 抽取问题中的人名，点名的人不在任何命中块即拒答；组件缺失时静默降级）。
 - **生成**：提示词附带章节/小节位置与示例引用编号，禁止区间引用与拼接引用；Ollama 固定 `temperature=0` 保证评估可复现。
+- **引用运行时校验**：回答中的每个 `[...]` 引用必须解析到本次检索提供的证据块，否则带明确纠正指令重试一次；仍失败则在输出中标记"未经核实"而不是静默展示。校验器接受模型实际会输出的三种引用变体（完整式 / 文件名+编号 / 词干+编号），拒绝拼接引用（文件名与编号分属不同块）、区间引用（`016-019`）和超出证据列表的编号。CLI 与评估脚本走同一条校验路径。
 
 每个 chunk 携带来源文件、稳定块编号、章节编号、章节标题、小节标题、段落编号、段落内字符区间、源文档 SHA-256 与权限组 metadata。
 
 ## 评估与真实结果
 
 ```bash
-.venv/bin/python tests/run_eval.py              # 检索+门控分层评估（52题）
-.venv/bin/python tests/run_generation_eval.py   # 生成评估（10题，需本地 Ollama）
+.venv/bin/python tests/run_eval.py --split dev             # dev 集：检索+门控分层评估（52题，调参用）
+.venv/bin/python tests/run_eval.py --split test            # 留出集：24题，仅最终验收时跑
+.venv/bin/python tests/run_generation_eval.py              # 生成评估（10题，需本地 Ollama）
+.venv/bin/python tests/test_citations.py                   # 引用校验器单测（无需模型）
+.venv/bin/python tests/test_index_store.py                 # 索引缓存单测
 ```
 
 当前战绩（2026-12-02，详见 `tests/TEST_RESULTS.md` 与 `tests/GENERATION_RESULTS.md`）：

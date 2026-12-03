@@ -5,7 +5,7 @@ def main() -> None:
     from pathlib import Path
     from .corpus import load_chunks
     from .retrieval import retrieve_embedding, enough_evidence
-    from .generation import build_prompt, ask_ollama
+    from .generation import build_prompt, ask_with_citation_check
     from .index_store import load_or_build
     from sentence_transformers import SentenceTransformer
     parser=argparse.ArgumentParser(description="《人生的智慧》前三章 RAG")
@@ -33,6 +33,15 @@ def main() -> None:
     for i,h in enumerate(hits,1): print(f"\n[{i}] {h.chunk.source}#{h.chunk.chunk_id}｜章节 {h.chunk.chapter}｜段落 {h.chunk.paragraph_id}｜字符 {h.chunk.start_char}:{h.chunk.end_char}｜得分 {h.score:.3f}｜覆盖 {h.coverage:.0%}\n{h.chunk.text}")
     if not enough_evidence(hits,"embedding",question=question,chunks=chunks): print("\n证据不足：当前前三章没有足够依据回答，或请换一种方式提问。"); return
     prompt=build_prompt(question,hits)
-    if args.generate: print("\n=== 回答 ===\n"+ask_ollama(prompt,args.ollama_model,args.ollama_host))
+    if args.generate:
+        answer,check,_first=ask_with_citation_check(prompt,args.ollama_model,args.ollama_host,hits)
+        print("\n=== 回答 ===\n"+answer)
+        # Citations are verified against the evidence list before being shown.
+        # An unverifiable answer is still printed, but marked, so the reader
+        # never mistakes a fabricated reference for a checked one.
+        if check.valid: print(f"\n[引用校验] 通过：{len(check.cited)} 个引用均指向检索证据。")
+        else:
+            reason=("引用了证据中不存在的编号："+"、".join(check.unknown)) if check.unknown else "回答未包含任何证据引用"
+            print(f"\n[引用校验] 未通过：{reason}。以上回答未经核实，请对照检索依据阅读。")
     else: print("\n=== 回答提示词 ===\n"+prompt)
 if __name__=="__main__": main()
