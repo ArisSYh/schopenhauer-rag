@@ -48,12 +48,44 @@ python3 -m venv .venv
 
 每个 chunk 携带来源文件、稳定块编号、章节编号、章节标题、小节标题、段落编号、段落内字符区间、源文档 SHA-256 与权限组 metadata。
 
+## 全语料基线对比（检索到底值不值）
+
+语料只有 22.7k 字符（约 15k token），能塞进 `qwen2.5:14b` 的 32k 窗口。所以“上检索”这件事本身需要被证明：要么省 token，要么更准。`tests/run_full_context_ab.py` 让两臂跑同一批题、同一份指令文本（`generation._prompt` 是唯一来源，只差证据块与一条覆盖说明），只在上下文策略上不同：A 臂走生产路径（检索 + 门控 + 引用校验重试），B 臂把 164 块全量入 prompt、无门控。token 取 Ollama 返回的 `prompt_eval_count` / `eval_count`，不用字符估算。
+
+10 题生成集结果（`tests/FULL_CONTEXT_AB.md`，2026-12-03）：
+
+| 指标 | 检索（A） | 全语料（B） |
+|---|---|---|
+| 正确率 | 9/10 | 10/10 |
+| 平均 prompt token | 786 | 19,750 |
+| 平均输出 token | 75 | 298 |
+| 累计耗时 | 76 秒 | 1,428 秒 |
+
+结论：检索用 **4% 的 prompt token、5% 的耗时**，换来少 1 题正确率。唯一失分是 `gen_partial_marriage`：检索只拿到 `03_人能拥有什么:018`，全语料臂多捡到相邻的 `019`（“子女也是产业”）并正确声明了缺口——这是一次可定位的召回遗漏，不是策略性差距。
+
+留出集 24 题（`tests/FULL_CONTEXT_AB_TEST.md`）复现同一模式，并把差距的性质说清楚了：
+
+| 指标 | 检索（A） | 全语料（B） |
+|---|---|---|
+| 自动判定正确率 | 17/24 | 19/24 |
+| 人工复核（剔除同义词假阴性） | 约 21/24 | 约 23/24 |
+| 平均 prompt token | 896 | 19,755 |
+| 累计耗时 | 182 秒 | 2,810 秒 |
+
+全语料的赢面集中在两类：**漏召**（继承遗产题的 `03:022`、吕西安宝藏题的 `02:075` 检索没取到）和**语义相似但书上没有的越界题**——`t_refuse_similar_desire` 里检索臂拿到 5 段高度相关的文本后编出一套书中不存在的“欲望分类”，全语料臂反而正确判断书中没有此分类。也就是说：语料相对提问“看起来相关但实际没有”时，窄上下文是负资产。
+
+代价没有争议：每 prompt token 是 22 倍、耗时 15 倍。所以结论不是“该不该用全语料”，而是分工——在线回答用检索（成本与延迟），离线标注/对照用全语料（越界题判得更准）。
+
+一个实现细节值得记住：全语料 prompt 早期把证据渲染成 `[序号] [文件#块号]` 双编号，模型在 164 条里直接引用了序号（`[135]`），导致引用校验全灭、B 臂一度看起来 2/10。现在 `_entry` 只保留真实块编号一种编号体系。
+
 ## 评估与真实结果
 
 ```bash
 .venv/bin/python tests/run_eval.py --split dev             # dev 集：检索+门控分层评估（52题，调参用）
 .venv/bin/python tests/run_eval.py --split test            # 留出集：24题，仅最终验收时跑
 .venv/bin/python tests/run_generation_eval.py              # 生成评估（10题，需本地 Ollama）
+.venv/bin/python tests/run_full_context_ab.py                                              # 全语料基线 A/B（10 题，约 25 分钟）
+.venv/bin/python tests/run_full_context_ab.py --cases tests/rag_test_cases.json --report tests/FULL_CONTEXT_AB_TEST.md  # 留出集 24 题（约 70 分钟）
 .venv/bin/python tests/test_citations.py                   # 引用校验器单测（无需模型）
 .venv/bin/python tests/test_gap_detector.py                # 缺口检测器单测（无需模型）
 .venv/bin/python tests/test_index_store.py                 # 索引缓存单测

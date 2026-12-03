@@ -25,3 +25,6 @@ dist/
 # 本地临时产物
 *.tmp
 *.log
+
+# A/B 断点续跑中间文件
+*.partial.jsonl
