@@ -84,10 +84,10 @@ def _entry(chunk) -> str:
     # of chunk ids, which no citation check can resolve.
     return f"[{chunk.source}#{chunk.chunk_id}]（{location or '正文'}）\n{chunk.text}"
 
-def _prompt(question: str, evidence: str, example_id: str, coverage_note: str = "") -> str:
-    """Single source of truth for the instructions. The retrieval prompt and
-    the full-context baseline MUST share this text, otherwise a comparison
-    between the two measures prompt phrasing rather than context strategy."""
+def _rules(example_id: str, coverage_note: str = "") -> str:
+    """The instruction block, byte-identical for both context strategies.
+    Split out so the evidence/answer part can be laid out in a different
+    order without the two prompts drifting apart in wording."""
     return f"""你是《人生的智慧》前三章的文本问答助手。请仅依据下列证据回答，不得用常识或书中其他部分补足。
 
 回答要求：
@@ -97,12 +97,33 @@ def _prompt(question: str, evidence: str, example_id: str, coverage_note: str = 
 4. 明确区分作者正文与注释（叔本华注、译者注等）；注释不能作为作者观点的证据。
 5. 不要以"缺口""证据没有提及"等套话收尾。证据已覆盖问题所问的内容时，不得声明缺口。
    但若问题由多个子问题组成（例如同时问"成因"和"治疗方法"），而证据只覆盖其中一部分，必须明确指出未覆盖的是哪一个子问题，并只回答被覆盖的部分。
-6. 证据完全不足以回答时，直接说明无法从书中找到依据，不要猜测。{coverage_note}
+6. 证据完全不足以回答时，直接说明无法从书中找到依据，不要猜测。{coverage_note}"""
+
+def _prompt(question: str, evidence: str, example_id: str, coverage_note: str = "") -> str:
+    """Production layout: question before evidence. The output of this
+    function is the retrieval prompt, unchanged byte for byte."""
+    return f"""{_rules(example_id, coverage_note)}
 
 问题：{question}
 
 证据：
 {evidence}"""
+
+def _prompt_evidence_first(question: str, evidence: str, example_id: str, coverage_note: str = "") -> str:
+    """Same instructions, evidence before question.
+
+    Only the full-context baseline uses this. Ollama reuses the KV cache of a
+    shared token prefix, and the 24 evaluation questions all share the same
+    164-chunk evidence block; putting the question last means that block is
+    a stable prefix and gets prefilled once instead of once per question.
+    With the question first, every question resets the prefix and the same
+    ~19k tokens are prefilled 24 times."""
+    return f"""{_rules(example_id, coverage_note)}
+
+证据：
+{evidence}
+
+问题：{question}"""
 
 def build_prompt(question: str, hits: list[Hit]) -> str:
     entries=[_entry(h.chunk) for h in hits]
@@ -114,11 +135,12 @@ def build_full_context_prompt(question: str, chunks: list) -> str:
     Included so the project can answer the only question that justifies a
     retrieval pipeline at this corpus size — 22.7k characters fit inside one
     32k-context window, so retrieval has to buy either token savings or
-    accuracy. The instructions are byte-identical to build_prompt; only the
-    evidence block and one coverage note differ."""
+    accuracy. The instructions are word-for-word identical to build_prompt;
+    two things differ, both documented: the evidence block, the coverage
+    note, and the layout (evidence before question, for prefix-cache reuse)."""
     entries=[_entry(c) for c in chunks]
     note=("\n7. 本次提供全书全部段落（共 %d 条），请自行判断哪些与问题相关；不相干的段落不得引用。" % len(chunks))
-    return _prompt(question,"\n\n".join(entries),f"{chunks[0].source}#{chunks[0].chunk_id}" if chunks else "（编号）",note)
+    return _prompt_evidence_first(question,"\n\n".join(entries),f"{chunks[0].source}#{chunks[0].chunk_id}" if chunks else "（编号）",note)
 def ask_ollama(prompt: str, model_name: str, host: str, *, num_ctx: int | None = None, stats: dict | None = None) -> str:
     # temperature=0: evaluation requires reproducible decoding; sampling noise
     # otherwise makes pass/fail fluctuate run to run and improvements

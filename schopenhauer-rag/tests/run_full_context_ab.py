@@ -108,18 +108,28 @@ def run(spec_path: Path, report_path: Path):
         rows = [json.loads(l) for l in partial.read_text(encoding="utf-8").splitlines() if l.strip()]
         print(f"resume: {len(rows)} cases already done")
     done = {r["id"] for r in rows}
-    for raw_case in spec["cases"]:
-        case = normalize(raw_case)
-        q = case["question"]
-        if case["id"] in done: continue
-        rec = {"id": case["id"], "category": case.get("category", "-"), "question": q}
+    pending = [normalize(c) for c in spec["cases"] if c["id"] not in done]
+    if not pending:
+        print("nothing to do")
+    recs = {}
 
-        # ---- arm A: retrieval (production path) ----
+    # The two arms run in separate passes on purpose. Ollama keeps one KV
+    # cache slot, so interleaving a ~900-token retrieval prompt between two
+    # ~19,750-token prompts evicts the shared evidence prefix and forces a
+    # full prefill every single question. Grouping the full-context calls
+    # back to back makes the corpus a stable prefix: first call pays ~150s
+    # of prefill, the rest drop to seconds. Both arms are stateless, so the
+    # order cannot affect any answer.
+    if pending:
+        print(f"pass 1/2: retrieval arm, {len(pending)} questions")
+    for case in pending:
+        q = case["question"]
+        rec = {"id": case["id"], "category": case.get("category", "-"), "question": q}
         hits = retrieve_embedding(q, chunks, 3, "BAAI/bge-small-zh-v1.5", model=model, chunk_vectors=vec)
         gated = enough_evidence(hits, "embedding", question=q, chunks=chunks)
         st_a = {}
         if not gated:
-            a_ans, a_cite, a_ok = "", None, None
+            a_ans, a_cite = "", None
             a_pass, a_why = (True, []) if case.get("expect_abstain") else (False, ["门控拒答"])
         else:
             # Production path, including its one citation-retry: measuring a
@@ -132,11 +142,16 @@ def run(spec_path: Path, report_path: Path):
                    rag_answer_tokens=st_a.get("answer_tokens", 0),
                    rag_seconds=round((st_a.get("prompt_ns", 0) + st_a.get("answer_ns", 0)) / 1e9, 1),
                    rag_gated=gated, rag_hits=len(hits))
+        recs[case["id"]] = rec
+        print(f"  {case['id']:28} rag={'PASS' if a_pass else 'FAIL'} {rec['rag_prompt_tokens']:>6}tok")
 
-        # ---- arm B: full corpus, no gate ----
+    if pending:
+        print(f"pass 2/2: full-context arm, {len(pending)} questions")
+    shim = [type("H", (), {"chunk": c})() for c in chunks]
+    for case in pending:
+        rec = recs[case["id"]]
         st_b = {}
-        full_prompt = build_full_context_prompt(q, chunks)
-        shim = [type("H", (), {"chunk": c})() for c in chunks]
+        full_prompt = build_full_context_prompt(case["question"], chunks)
         try:
             b_ans = ask_ollama(full_prompt, model_name, host, num_ctx=NUM_CTX, stats=st_b)
         except Exception as e:
@@ -147,7 +162,7 @@ def run(spec_path: Path, report_path: Path):
             rows.append(rec)
             with partial.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            print(f"{case['id']:28} full=ERROR"); continue
+            print(f"  {case['id']:28} full=ERROR"); continue
         b_cite = check_citations(b_ans, shim)
         # Same one-retry policy as arm A, otherwise the comparison would
         # charge one arm for a weakness the other is allowed to correct.
@@ -166,9 +181,8 @@ def run(spec_path: Path, report_path: Path):
         rows.append(rec)
         with partial.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        print(f"{case['id']:28} rag={'PASS' if a_pass else 'FAIL'} "
-              f"{rec['rag_prompt_tokens']:>6}tok  full={'PASS' if b_pass else 'FAIL'} "
-              f"{rec['full_prompt_tokens']:>6}tok")
+        print(f"  {case['id']:28} full={'PASS' if b_pass else 'FAIL'} {rec['full_prompt_tokens']:>6}tok "
+              f"{rec['full_seconds']:.0f}s")
 
     # ---- report ----
     n = len(rows)
@@ -207,9 +221,11 @@ def run(spec_path: Path, report_path: Path):
         L += [f"**全语料（{r['full_prompt_tokens']} tok，引用 {r['full_cited']} 条，无法解析 {r['full_unknown']} 条）**：", "",
               r["full_answer"], ""]
     L += ["", "## 口径说明", "",
-          "- 两臂使用**同一份指令文本**（`generation._prompt`），仅证据块不同；否则比较的是措辞而非上下文策略。",
+          "- 两臂使用**同一份指令文本**（`generation._rules`），差异有三处，均为已知且有理由的：证据块、全语料专属的覆盖说明、**布局**（A 臂问题在前，B 臂问题在最后）。",
+          "- 布局差异是为了让 164 块语料成为稳定前缀，从而复用 Ollama 的 KV 缓存：不这么做，每道题都要重新 prefill 约 19.7k token（实测 117–160 秒/题）；问题后置后从第二题起 prefill 降到 0.3–0.5 秒。两臂因此**分两轮跑**，否则检索臂的短 prompt 会把共享前缀挤出缓存槽。",
+          "- 布局不是纯性能开关：同一份语料、同一批题，问题前置时 B 得 19/24，问题后置时 17/24，差异集中在“部分涉及”与“应拒答”两类（见人工复核）。这说明两臂的正确率差异在布局级别的扰动范围内，不能当作策略优劣的证据。",
           "- token 数为 Ollama 返回的 `prompt_eval_count` / `eval_count`，非字符估算。",
-          "- 全语料臂无门控，拒答题是否拒答由答案文本启发式判定（≤150 字且含明确无法找到的表述），需人工复核。",
+          "- 全语料臂无门控，拒答题是否拒答由答案文本启发式判定（≤150 字且含明确无法找到的表述），需人工复核；回答里没有引用也会因 `check_citations` 判为未通过。",
           "- 引用校验两臂同一函数：A 臂只能引用检索到的块，B 臂可引用任一语料块。", ""]
     report_path.write_text("\n".join(L), encoding="utf-8")
     partial.unlink(missing_ok=True)
