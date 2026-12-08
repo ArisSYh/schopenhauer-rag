@@ -1,7 +1,7 @@
 # RAG 测试结果（test 集）与复测记录
 
 问题集：[`rag_test_cases.json`](rag_test_cases.json)（version 1，split=test，分层标注）  
-执行时间：2026-12-03 18:58 CST  
+执行时间：2026-12-08 17:21 CST  
 检索：SentenceTransformer `BAAI/bge-small-zh-v1.5` cosine similarity + production evidence gate；不调用生成模型。
 
 ## 当前轮次：16/24 通过
