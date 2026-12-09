@@ -1,111 +1,117 @@
-# 叔本华《人生的智慧》前三章 RAG
+# schopenhauer-rag — Grounded Q&A over *The Wisdom of Life* (ch. 1–3)
 
-面向本地中文文本的检索增强问答系统，语料位于 `data/`，覆盖第一章“生命的划分”、第二章“什么是人格”和第三章“人能拥有什么”。当前数据为节选文本，回答范围以实际收录文本为准；明确域外或语料缺失的问题会被拒答。
+A retrieval-augmented question-answering system that answers **only from the book** — every claim carries a verifiable citation, out-of-scope questions are refused instead of confabulated, and every number below comes from a reproducible evaluation harness, not vibes.
 
-## 语料来源与版权
+**中文版见 [README.zh.md](README.zh.md)。**
 
-`data/` 中的文本为叔本华《人生的智慧》（韦启昌 译，上海人民出版社）前三章的节选，由项目作者录入，**仅用于个人学习与技术评估**。译文著作权归译者与出版方所有，本仓库不主张任何权利；如有侵权请联系删除（见仓库所有者 GitHub 主页邮箱）。仓库代码部分以 [MIT](LICENSE) 协议开源。
+## Why this matters
 
-## 环境
+Most demo RAG systems optimize the happy path. This project optimizes the paths that decide whether a real deployment is *trusted*:
 
-Python 3.9+，依赖见 `requirements.txt`（直接依赖，含版本固定）与 `requirements.lock.txt`（完整传递依赖快照，31 个包）：
+- **Verified citations, at runtime.** Every `[...]` citation in an answer is parsed and checked against the evidence actually retrieved. Stitched references (file name from chunk A, number from chunk B), out-of-range numbers and range citations are rejected; the model gets one corrective retry, and a still-failing answer is explicitly labeled *unverified* instead of being presented as fact. The same checker runs in the CLI, the API, and the test suite — one validation path, no test-only quality.
+- **Scope management as a feature.** The corpus covers only three chapters. Questions about chapter 4, uncollected authors (Zhuangzi, Nietzsche, Kant), or topics the book never discusses (the nature of love, desire taxonomy) are **refused at the gate** — a person-name coverage check decides by *whether the named entity appears in any retrieved evidence*, decoupled from similarity-score thresholds. When evidence covers only part of a question, the system answers the covered part and names the gap. Refusing well is as much a customer-expectation skill as answering well.
+- **Decisions measured, then made.** An A/B harness runs identical questions through the production retrieval path (A) and a stuff-the-whole-corpus baseline (B). Result on this corpus: no reproducible accuracy difference, a **22× prompt-token difference**, and a ~14× latency difference — so the architecture choice is a *cost* decision with numbers attached, not a default. The baseline arm also turned out to be layout-sensitive (its refusal threshold drifted between runs), which is itself a finding about what is and isn't a stable reference.
+
+## Demo
+
+Ask a question, get an answer with a citation that has been machine-verified against the retrieved evidence:
+
+```text
+$ python rag_demo.py "叔本华用钟摆比喻说明什么？" --generate
+
+=== 回答 ===
+叔本华用钟摆比喻说明人生在痛苦和无聊之间来回摆动。[02_什么是人格.txt#02_什么是人格:028]
+
+[引用校验] 通过：1 个引用均指向检索证据。
+```
+
+Ask about something the book doesn't cover, and the gate refuses instead of improvising:
+
+```text
+$ python rag_demo.py "庄子对快乐的看法是什么？"
+
+证据不足：当前前三章没有足够依据回答，或请换一种方式提问。
+```
+
+## Quickstart
+
+Python 3.9+, dependencies in `requirements.txt` (pinned) and `requirements.lock.txt` (full snapshot):
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-```
-
-生成模型不由本仓库提供，通过本机 Ollama 调用。`.venv/`、`.rag_index/` 均为可重建产物，已列入 `.gitignore`。
-
-## 快速开始
-
-```bash
 .venv/bin/python rag_demo.py "为什么叔本华认为人格影响幸福？"
 ```
 
-默认使用语义向量检索，先展示可追溯的证据和回答提示词。使用本地 Ollama 生成回答：
+Generation runs through a local Ollama (`qwen2.5:14b` by default; no model weights in this repo). `.venv/` and `.rag_index/` are rebuildable artifacts, both gitignored.
+
+Optional web service (FastAPI + single-page evidence viewer):
 
 ```bash
-.venv/bin/python rag_demo.py --generate --ollama-model qwen2.5:14b "财富为什么不能单独决定幸福？"
+.venv/bin/pip install -r requirements-serve.txt
+.venv/bin/python -m schopenhauer_rag.service --port 8000   # then open http://localhost:8000
 ```
 
-常用选项：`--data data`、`-k 3`、`--model BAAI/bge-small-zh-v1.5`、`--ollama-host http://localhost:11434`、`--chapter 01|02|03`。语义模型不可用时会报错，不会静默切回词项检索。
-
-## 架构与管线
+## Architecture
 
 ```text
-文本文件 → 标题提取（章/小节 → metadata）→ 句边界切块 → 上下文前缀嵌入
-        → 语义向量召回 + 罕见词词表锚定（混合检索）→ 注释压制重排
-        → 章节多样化 → top-k → 邻块扩展 → 证据门控 → 提示词 / Ollama
+text files → heading extraction (chapter/section → metadata) → paragraph chunking
+           → contextual prefix embedding (titles indexed, body kept clean)
+           → semantic recall + rare-term lexical anchoring (hybrid)
+           → annotation demotion → chapter diversification → top-k
+           → adjacent-chunk expansion → evidence gate → prompt / Ollama
 ```
 
-关键设计：
+Key design decisions (each one was a response to a measured failure — see *Evaluation*):
 
-- **句边界切块**：段落按句子贪心装箱，重叠按整句回退，不截断句子；章节标题与小节标题提取为 metadata，不作为正文块索引。
-- **上下文前缀嵌入（contextual chunk representation）**：`index_text = 章节标题 / 小节标题 + 正文` 参与向量化和词项统计，`chunk.text` 保持干净用于引用展示。标题中的关键词（如“钟摆”）因此保持可检索。
-- **混合检索**：语义余弦分 + 罕见词词表锚定加分（基于语料词表的最大匹配分词，df ≤ 18% 视为罕见，权重 0.25、分母封顶 3），恢复实体类问题（塞万提斯、买多鲁斯）的排序；引号内的原文短语另有 +0.15 锚定。
-- **邻块扩展**：top 命中的后两个同文件相邻块作为上下文补入，修复列表型证据（三类需要）被 top-k 截断。
-- **证据门控**：top-k 逐块判定（任一块通过即可），检查词项覆盖、注释压制、缺失实体（df=0 词未命中且低分拒答）、章节存在性（问第四章即拒答）与人名覆盖（jieba.posseg 抽取问题中的人名，点名的人不在任何命中块即拒答；组件缺失时静默降级）。
-- **生成**：提示词按"回答结构 / 引用规则 / 缺口规则"分组，禁止区间引用与拼接引用；Ollama 固定 `temperature=0` 保证评估可复现。缺口声明是**条件式**的：只有问题所问的内容确实不在证据中（或问题含多个子问题而只覆盖一部分）才声明，证据已覆盖时不得用"缺口""证据未提及"收尾——此前无条件要求声明缺口，导致证据充分的回答也以虚假缺口结尾。
-- **缺口评估分两级**（`tests/gap_detector.py`）：硬级（"缺口：…""证据没有提及…"）在完整可答题上判失败；软级（"有限""极少"）只记录不判错，且引号内的内容一律排除，避免把引用原文当成模型自己的判断。
-- **引用运行时校验**：回答中的每个 `[...]` 引用必须解析到本次检索提供的证据块，否则带明确纠正指令重试一次；仍失败则在输出中标记"未经核实"而不是静默展示。校验器接受模型实际会输出的三种引用变体（完整式 / 文件名+编号 / 词干+编号），拒绝拼接引用（文件名与编号分属不同块）、区间引用（`016-019`）和超出证据列表的编号。CLI 与评估脚本走同一条校验路径。
+- **Contextual prefix embedding.** `index_text = chapter / section heading + body` is what gets vectorized; `chunk.text` stays clean for citation display. Section-heading keywords (e.g. “钟摆” / pendulum) stay retrievable.
+- **Hybrid retrieval.** Cosine similarity plus lexical anchoring for rare terms (corpus-vocabulary max-match segmentation, df ≤ 18%, weight 0.25, denominator capped at 3) recovers entity questions (Cervantes, Metrodorus) that pure embedding missed; quoted phrases get +0.15.
+- **Adjacent-chunk expansion.** The two same-file successors of the top hit are added back as context, fixing list-style evidence truncated by top-k.
+- **Evidence gate (top-k, any-block-passes).** Term coverage, annotation suppression, missing-entity check, chapter-existence check (ask for chapter 4 → refuse), and a person-name coverage check (jieba NER; silently degrades if jieba is absent). Zhuangzi/“happiness” scores *higher* than legitimate questions under pure thresholds, which is why the person-name rule decides by entity coverage instead of score.
+- **Conditional gap declaration.** The prompt requires naming an uncovered sub-question only when the question is genuinely multi-part and partially covered, and *forbids* “gap” closers on fully covered questions — an earlier unconditional wording made the model append fake gaps to complete answers.
+- **Runtime citation verification.** Described above; implementation in `schopenhauer_rag/generation.py` (`check_citations`, `ask_with_citation_check`), unit-tested without a model in `tests/test_citations.py`.
 
-每个 chunk 携带来源文件、稳定块编号、章节编号、章节标题、小节标题、段落编号、段落内字符区间、源文档 SHA-256 与权限组 metadata。
+Every chunk carries source file, stable block id, chapter id/title, section title, paragraph id, character span, source-document SHA-256 and an access-group label as metadata.
 
-## 全语料基线对比（检索到底值不值）
+## Does retrieval pay off here?
 
-语料只有 22.7k 字符（约 15k token），能塞进 `qwen2.5:14b` 的 32k 窗口。所以“上检索”这件事本身需要被证明：要么省 token，要么更准。`tests/run_full_context_ab.py` 让两臂跑同一批题、同一份指令文本（`generation._rules` 是唯一文本来源），只在上下文策略上不同：A 臂走生产路径（检索 + 门控 + 引用校验重试），B 臂把 164 块全量入 prompt、无门控。token 取 Ollama 返回的 `prompt_eval_count` / `eval_count`，不用字符估算。
+The corpus is only ~22.7k characters (~15k tokens) — it fits whole into qwen2.5:14b's context. So “use retrieval” itself had to be justified. `tests/run_full_context_ab.py` runs both arms on identical questions with rules text from a single source (`generation._rules`), differing only in context strategy; token counts come from Ollama's own `prompt_eval_count`.
 
-两处实现细节值得记：
+10-question generation set: retrieval **9/10** vs full-context **10/10**, at **786 vs 19,758** average prompt tokens. 24-question held-out set: 17/24 both arms (after human review ~21 vs ~19), at **896 vs 19,762** tokens and 170s vs 292s. The full-context arm's refusal threshold drifted between prompt layouts (19→17), so it is not a stable reference. Supported conclusion: on this corpus, accuracy is a wash and cost is not — **retention of retrieval is a cost decision; the baseline's real value is diagnosing what retrieval missed** (its single win: an adjacent chunk about children-as-property that top-k dropped).
 
-- **证据列表里只能有一种编号体系。** 早期把证据渲染成 `[序号] [文件#块号]`，模型在 164 条里直接引用了位置序号（`[135]`），引用校验必然全灭，B 臂一度只有 2/10。
-- **问题放在证据之后。** 这样 164 块语料成为稳定 token 前缀，Ollama 的 KV 缓存能复用：不这么做每道题都要重新 prefill 约 19.7k token（117–160 秒/题），问题后置后从第二题起 prefill 只要 0.3–0.5 秒。生产路径的布局没有改，`build_prompt` 的输出逐字未变。
-
-10 题生成集（`tests/FULL_CONTEXT_AB.md`）：检索 **9/10**，全语料 **10/10**；平均 prompt token 786 vs 19,758；全语料累计 224 秒（其中 160 秒是首题冷 prefill，同批题在无缓存布局下是 1,428 秒）。唯一失分是 `gen_partial_marriage`：检索只用了 `03:018`，全语料臂多捡到相邻的 `019`（“子女也是产业”）并正确声明了缺口——一次可定位的召回遗漏。
-
-24 题留出集（`tests/FULL_CONTEXT_AB_TEST.md`）：
-
-| 指标 | 检索（A） | 全语料（B） |
-|---|---|---|
-| 自动判定正确率 | 17/24 | 17/24 |
-| 人工复核（剔除同义词假阴性后） | 约 21/24 | 约 19/24 |
-| 平均 prompt token | 896 | 19,762 |
-| 累计耗时 | 170 秒 | 292 秒（含 152 秒首题冷 prefill） |
-
-全语料臂在两轮之间从 19/24 掉到 17/24，方向相反，差异集中在“部分涉及”与“应拒答”两类：问题后置时它更倾向先读完 164 块再判“没有直接论述”，于是「老年」「友谊」这种本该部分回答的题被直接拒掉；但同一设置下「欲望分类」反而编造了。**全语料臂的拒答阈值随布局漂移，不是稳定的对照物。**
-
-所以能支撑的结论只有一条：**在这个语料上，检索与全语料没有可复现的正确率差异**（17 与 19 的来回就是布局级别的扰动），而 token 差 22 倍、延迟差 14 倍且可复现。要不要检索由成本决定，不由准确率决定。全语料仍然有用，但用途是排查“某题检索到底漏了什么”，不是当标准答案生成器。
-
-## 评估与真实结果
+## Evaluation & results
 
 ```bash
-.venv/bin/python tests/run_eval.py --split dev             # dev 集：检索+门控分层评估（52题，调参用）
-.venv/bin/python tests/run_eval.py --split test            # 留出集：24题，仅最终验收时跑
-.venv/bin/python tests/run_generation_eval.py              # 生成评估（10题，需本地 Ollama）
-.venv/bin/python tests/run_full_context_ab.py                                              # 全语料基线 A/B（10 题，约 25 分钟）
-.venv/bin/python tests/run_full_context_ab.py --cases tests/rag_test_cases.json --report tests/FULL_CONTEXT_AB_TEST.md  # 留出集 24 题（约 70 分钟）
-.venv/bin/python tests/test_citations.py                   # 引用校验器单测（无需模型）
-.venv/bin/python tests/test_gap_detector.py                # 缺口检测器单测（无需模型）
-.venv/bin/python tests/test_index_store.py                 # 索引缓存单测
+.venv/bin/python tests/run_eval.py --split dev    # 52 dev cases: retrieval+gating (tuning set)
+.venv/bin/python tests/run_eval.py --split test   # 24 held-out cases: acceptance runs only
+.venv/bin/python tests/run_generation_eval.py     # generation eval (needs local Ollama)
+.venv/bin/python tests/test_citations.py          # citation checker unit tests (no model)
 ```
 
-当前战绩（2026-12-02，详见 `tests/TEST_RESULTS.md` 与 `tests/GENERATION_RESULTS.md`）：
+| What | Result | Notes |
+|---|---|---|
+| Retrieval/gating, dev (52) | **52/52** | six improvement rounds from an honest 41/52 first pass |
+| Retrieval/gating, held-out (24) | **16/24** | failures disclosed and attributed, not hidden — see below |
+| Generation (10) | **9/10** | the one miss is a diagnosable adjacent-chunk recall gap |
 
-- **检索/门控：52/52**，分层覆盖事实型（21）、改写（3）、跨章综合（6）、部分涉及（6）、应拒答（10）、边界结构（6）。
-- **生成：10/10**（temperature=0），覆盖事实、跨章、部分涉及（要求缺口声明）与拒答四类行为；检查引用是否属于实际证据、必要论点词（支持同义词组）、缺口声明关键词。
+Methodology guardrails, because a pass rate is only as trustworthy as the process around it:
 
-改进轮次：首轮分层评估 **41/52**（召回错 5、门控错 6），逐项归因后实施六轮改进（上下文前缀、混合检索、邻块扩展、引号锚定、门控改造、人名实体覆盖检查）复测至 **52/52**；期间同时发现 5 处评估标注自身的错误并修正。生成评估从 **4/10** 经提示词/评估器修复（区间引用、证据标题注入、引用变体归一化、temperature 固定）提升至 **10/10**。
+- **Frozen dev/test split.** The 52 dev cases were seen during tuning; the 24 held-out cases were authored fresh, labeled against the chunk manifest, and are not used for tuning. The held-out failures (paraphrase recall ×2, cross-section recall, partial-coverage false-refusal, and three semantic-similar out-of-domain questions the gate let through) are the project's public known-issues list and the target of future dev-side work.
+- **Label changes are audited.** Every annotation edit is recorded in `tests/LABEL_CHANGELOG.md`, including a case where a label was weakened to match system behavior and later reverted once the system could honestly refuse — with the lesson written down.
+- **Numbers are reproducible.** `temperature=0` for generation, a fingerprinted on-disk vector index, pinned dependencies, and unit tests for the citation checker and gap detector that need no model.
 
-方法论教训：长 chunk_id（文件名重复两次）会显著降低 LLM 引用复刻准确率；阈值类门控对「语义缺特征」型越界问题（庄子/尼采不在语料但主题词高频）基本无效，第 6 轮的人名覆盖检查改为按「问题点名的实体是否被证据覆盖」判定，与嵌入分数高低解耦。
+Historical narrative (41/52 → 52/52, what each round fixed, the five label corrections) lives in `tests/TEST_RESULTS.md` — kept because the *debugging* is the résumé.
 
-## 测试集
+## Corpus attribution & license
 
-`tests/rag_cases.json`（v5）：52 题，每题标注 chunk 级期望依据（`expected_chunks`）、期望行为（answer/partial/refuse）与失败归因口径；`tests/chunk_listing.txt` 为全部 164 块的编号清单，用于标注对照。错误分类：检索错（门控/召回/范围）、生成错（引用/论点/缺口/拒答）、数据错（标注失效）、结构错误。
+`data/` contains excerpts of *The Wisdom of Life* (《人生的智慧》, Arthur Schopenhauer, trans. Wei Qichang, Shanghai People's Publishing House), chapters 1–3, manually transcribed for **personal study and technical evaluation only**. Translation rights belong to the translator and publisher; no rights are asserted. If you are a rights holder and want this removed, please open an issue or contact the repo owner.
 
-## 模块与本地索引
+Code is MIT-licensed (see [LICENSE](LICENSE)); the corpus text is explicitly **not** covered by MIT. Details in [data/README.md](data/README.md).
 
-核心实现拆分在 `schopenhauer_rag/`：`corpus.py` 负责读取/清洗/标题提取/切块，`retrieval.py` 负责混合召回与门控（人名检查依赖可选组件 jieba，缺失时自动降级），`index_store.py` 管理版本化向量缓存（指纹含 `index_text`，原子写入+文件锁），`generation.py` 构造提示词并调用 Ollama，`cli.py` 提供命令行入口。默认索引保存在 `.rag_index/chunks.npz`，语料或配置变化自动重建。
+## Roadmap
 
-## 项目设计
+Tracked as GitHub issues — current themes: cross-encoder reranker to replace hand-tuned ranking weights, ±1 adjacent-chunk window, chapter-4 corpus, query logging to grow the eval set from real usage, and deployment packaging.
 
-见 [REQUIREMENTS_AND_ARCHITECTURE.md](REQUIREMENTS_AND_ARCHITECTURE.md)（原始需求与模块边界）。本 README 的架构与结果反映 2026-12-02 重写后的现状。
+## Modules
+
+`schopenhauer_rag/`: `corpus.py` (loading/cleaning/heading extraction/chunking), `retrieval.py` (hybrid recall + gating), `index_store.py` (fingerprinted vector cache, atomic write + file lock), `generation.py` (prompt + Ollama + citation verification), `cli.py` / `rag_demo.py` (entry points), `service.py` (optional FastAPI). Original requirements & module boundaries: [REQUIREMENTS_AND_ARCHITECTURE.md](REQUIREMENTS_AND_ARCHITECTURE.md).
