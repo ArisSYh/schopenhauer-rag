@@ -102,6 +102,15 @@ PAGE = """<!DOCTYPE html>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
  body{font-family:-apple-system,"PingFang SC",sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#222}
+ /* Hero mode: the whole panel is vertically centered as the page focus. */
+ body.hero{min-height:100vh;display:flex;flex-direction:column;justify-content:center;margin-top:0;margin-bottom:0}
+ #panel{width:100%}
+ body.hero h1{font-size:1.55rem}
+ body.hero form{margin:1.8rem 0}
+ body.hero input{padding:.85rem;font-size:1.05rem}
+ h1{transition:font-size .5s ease}
+ form{transition:margin .5s ease}
+ input{transition:padding .5s ease,font-size .5s ease}
  header{display:flex;align-items:center;gap:.8rem;margin-bottom:1rem}
  header img{width:44px;height:44px}
  h1{font-size:1.25rem;margin:0}
@@ -136,7 +145,8 @@ PAGE = """<!DOCTYPE html>
  .meta{color:#888;font-size:.8rem;margin-bottom:.3rem}
 </style>
 </head>
-<body>
+<body class="hero">
+<div id="panel">
 <header>
   <img src="/icon.svg" alt="钟摆与沙漏">
   <div><h1>叔本华《人生的智慧》前三章 · 有据可查的问答</h1>
@@ -145,6 +155,7 @@ PAGE = """<!DOCTYPE html>
 <form id="f"><input id="q" placeholder="例如：叔本华用钟摆比喻说明什么？" autofocus><button>提问</button></form>
 <div id="steps"></div>
 <div id="out"></div>
+</div>
 <script>
 const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
 // Citation tokens look like [file.txt#stem:017] / [stem:017] / [file#017].
@@ -161,6 +172,23 @@ function splitConclusion(text) {
   return [text.slice(0, end), text.slice(end).trim()];
 }
 const stepsEl = document.getElementById('steps'), out = document.getElementById('out');
+// FLIP: record the hero (centered) position, switch to normal top layout, then
+// invert with transform and play the transition to 0. Transform-only = compositor
+// thread, no layout thrash, so the move is smooth.
+function settleFromHero() {
+  const panel = document.getElementById('panel');
+  const first = panel.getBoundingClientRect();
+  document.body.classList.remove('hero');
+  const dy = first.top - panel.getBoundingClientRect().top;
+  if (!dy) return;
+  panel.style.transition = 'none';
+  panel.style.transform = 'translateY(' + dy + 'px)';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    panel.style.transition = 'transform .6s cubic-bezier(.22,.9,.28,1)';
+    panel.style.transform = 'translateY(0)';
+    setTimeout(() => { panel.style.transition = ''; panel.style.transform = ''; }, 700);
+  }));
+}
 const STEP_NAMES = ['检索证据', '生成回答', '校验引用'];
 const showSteps = () => {
   stepsEl.innerHTML = STEP_NAMES.map(n => '<div class="step"><i></i><span>' + n + '</span></div>').join('');
@@ -195,6 +223,7 @@ document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
   const q = document.getElementById('q').value.trim();
   if (!q) return;
+  if (document.body.classList.contains('hero')) settleFromHero();
   out.innerHTML = '';
   showSteps();
   try {
