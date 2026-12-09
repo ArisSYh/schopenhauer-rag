@@ -126,8 +126,8 @@ PAGE = """<!DOCTYPE html>
  .ok{background:#e8f6ec;color:#1a7f37;border:1px solid #b6e2c3}
  .bad{background:#fdeeee;color:#b42318;border:1px solid #f3c2c2}
  .refuse{background:#fff7e6;color:#92600b;border:1px solid #f0d9a8}
- .ans{background:#faf7f0;border:1px solid #eee5d3;border-radius:10px;
-      padding:1.1rem 1.25rem;margin:1rem 0 1.2rem;font-size:1rem;line-height:1.95;color:#2a2a2a}
+ .ans{background:#f4fbf6;border-left:3px solid #1a7f37;border-radius:0 10px 10px 0;
+      padding:1rem 1.25rem;margin:1rem 0 1.2rem;font-size:1rem;line-height:1.95;color:#2a2a2a}
  .ans strong.lead{font-size:1.08rem;color:#181818}
  .src-title{font-size:.82rem;color:#a8a8a8;margin:1rem 0 .3rem}
  .cite{color:#1a7f37;font-size:.78em;background:#eef7f0;padding:.05em .35em;border-radius:4px;word-break:break-all}
