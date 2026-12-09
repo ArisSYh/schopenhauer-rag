@@ -28,6 +28,39 @@ def _load_state(data: str, model: str, index: str, chapter: str | None) -> dict:
             "index_status": index_status}
 
 
+def _hit_payload(h, cited):
+    return {"ref": f"{h.chunk.source}#{h.chunk.chunk_id}",
+            "chunk_id": h.chunk.chunk_id,
+            "source": h.chunk.source,
+            "chapter": h.chunk.chapter,
+            "section": h.chunk.section or "",
+            "score": round(h.score, 3),
+            "coverage": round(h.coverage, 3),
+            "text": h.chunk.text,
+            "cited": cited}
+
+
+def _retrieve(question, k, model, index, data, chapter, state):
+    hits = retrieve_embedding(question, state["chunks"], k, model,
+                              model=state["model"], chunk_vectors=state["vectors"],
+                              chapter_filter=chapter)
+    refused = not enough_evidence(hits, "embedding", question=question,
+                                  chunks=state["chunks"])
+    return refused, hits
+
+
+def retrieve_only(question: str, *, data: str = "data", k: int = 3,
+                  model: str = "BAAI/bge-small-zh-v1.5",
+                  index: str = ".rag_index/chunks.npz", chapter: str | None = None,
+                  _state: dict | None = None) -> dict:
+    """Retrieval + gate only — powers the UI's staged progress (step 1)."""
+    state = _state or _load_state(data, model, index, chapter)
+    refused, hits = _retrieve(question, k, model, index, data, chapter, state)
+    return {"refused": refused,
+            "reason": "证据不足：当前收录文本中没有足够依据回答。" if refused else None,
+            "hits": [_hit_payload(h, False) for h in hits]}
+
+
 def answer_question(question: str, *, data: str = "data", k: int = 3,
                     model: str = "BAAI/bge-small-zh-v1.5",
                     index: str = ".rag_index/chunks.npz",
@@ -42,25 +75,11 @@ def answer_question(question: str, *, data: str = "data", k: int = 3,
     """
     state = _state or _load_state(data, model, index, chapter)
     generate = _generate or ask_with_citation_check
-    hits = retrieve_embedding(question, state["chunks"], k, model,
-                              model=state["model"], chunk_vectors=state["vectors"],
-                              chapter_filter=chapter)
-
-    def hit_payload(h, cited):
-        return {"ref": f"{h.chunk.source}#{h.chunk.chunk_id}",
-                "chunk_id": h.chunk.chunk_id,
-                "source": h.chunk.source,
-                "chapter": h.chunk.chapter,
-                "section": h.chunk.section or "",
-                "score": round(h.score, 3),
-                "coverage": round(h.coverage, 3),
-                "text": h.chunk.text,
-                "cited": cited}
-
-    if not enough_evidence(hits, "embedding", question=question, chunks=state["chunks"]):
+    refused, hits = _retrieve(question, k, model, index, data, chapter, state)
+    if refused:
         return {"refused": True, "answer": None, "citation_check": None,
                 "reason": "证据不足：当前收录文本中没有足够依据回答。",
-                "hits": [hit_payload(h, False) for h in hits]}
+                "hits": [_hit_payload(h, False) for h in hits]}
 
     prompt = build_prompt(question, hits)
     answer, check, first = generate(prompt, ollama_model, ollama_host, hits)
@@ -71,7 +90,7 @@ def answer_question(question: str, *, data: str = "data", k: int = 3,
                                "unknown": list(check.unknown),
                                "retried": bool(first is not None and not first.valid)},
             "reason": None,
-            "hits": [hit_payload(h, h.chunk.chunk_id in cited) for h in hits]}
+            "hits": [_hit_payload(h, h.chunk.chunk_id in cited) for h in hits]}
 
 
 PAGE = """<!DOCTYPE html>
@@ -94,6 +113,15 @@ PAGE = """<!DOCTYPE html>
  .spin{width:14px;height:14px;border:2px solid #d5d5d5;border-top-color:#222;border-radius:50%;
        animation:rot .8s linear infinite;display:inline-block;vertical-align:-2px;margin-right:.5em}
  @keyframes rot{to{transform:rotate(360deg)}}
+ #steps{margin:.6rem 0;overflow:hidden}
+ .step{display:flex;align-items:center;gap:.5em;color:#9a9a9a;font-size:.9rem;padding:.18em 0;
+       max-height:2.2em;opacity:1;transition:max-height .45s ease,opacity .45s ease,padding .45s ease}
+ .step i{width:12px;height:12px;border-radius:50%;border:2px solid #d5d5d5;flex:none}
+ .step.active{color:#222}
+ .step.active i{border-top-color:#222;animation:rot .8s linear infinite}
+ .step.done{color:#1a7f37;max-height:0;opacity:0;padding:0}
+ .step.done i{border-color:#1a7f37;background:#1a7f37;animation:none}
+ .step.skip{color:#c9c9c9;max-height:0;opacity:0;padding:0}
  .banner{padding:.7rem 1rem;border-radius:6px;margin:1rem 0;font-size:.95rem}
  .ok{background:#e8f6ec;color:#1a7f37;border:1px solid #b6e2c3}
  .bad{background:#fdeeee;color:#b42318;border:1px solid #f3c2c2}
@@ -115,7 +143,7 @@ PAGE = """<!DOCTYPE html>
   <p class="tagline">只依据书本回答；每个论断标注出处，引用经过程序校验</p></div>
 </header>
 <form id="f"><input id="q" placeholder="例如：叔本华用钟摆比喻说明什么？" autofocus><button>提问</button></form>
-<div id="status"></div>
+<div id="steps"></div>
 <div id="out"></div>
 <script>
 const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
@@ -132,34 +160,63 @@ function splitConclusion(text) {
   if (tail) end += tail[0].length;
   return [text.slice(0, end), text.slice(end).trim()];
 }
+const stepsEl = document.getElementById('steps'), out = document.getElementById('out');
+const STEP_NAMES = ['检索证据', '生成回答', '校验引用'];
+const showSteps = () => {
+  stepsEl.innerHTML = STEP_NAMES.map(n => '<div class="step"><i></i><span>' + n + '</span></div>').join('');
+  setStep(0);
+};
+// Step < n is done (collapses upward), step n is active, the rest are pending.
+const setStep = n => { [...stepsEl.children].forEach((el, i) => {
+  el.className = 'step' + (i < n ? ' done' : i === n ? ' active' : ''); }); };
+const skipSteps = from => { [...stepsEl.children].forEach((el, i) => {
+  if (i >= from) el.className = 'step skip'; }); };
+const hideSteps = () => { setTimeout(() => { stepsEl.innerHTML = ''; }, 650); };
+const hitsHtml = d => '<div class="lbl">检索依据（绿色为答案实际引用）</div>' +
+  d.hits.map(h => '<div class="hit' + (h.cited ? ' cited' : '') + '"><div class="meta">' +
+    esc(h.ref) + ' ｜ 章节 ' + esc(h.chapter) + (h.section ? ' ｜ ' + esc(h.section) : '') +
+    ' ｜ 得分 ' + h.score + ' ｜ 覆盖 ' + Math.round(h.coverage * 100) + '%</div>' +
+    esc(h.text) + '</div>').join('');
+function renderRefusal(d) {
+  out.innerHTML = '<div class="banner refuse">＋ ' + esc(d.reason) + '</div>' + hitsHtml(d);
+}
+function renderAnswer(d) {
+  let banner = '';
+  if (d.citation_check.valid)
+    banner = '<div class="banner ok">✓ 引用校验通过：' + d.citation_check.cited.length + ' 个引用均指向下方检索证据' + (d.citation_check.retried ? '（经一次纠正重试）' : '') + '</div>';
+  else
+    banner = '<div class="banner bad">⚠ 引用未通过核验：' + esc(d.citation_check.unknown.join('、') || '回答缺少引用') + '。请对照下方证据阅读。</div>';
+  const [concl, rest] = splitConclusion(d.answer);
+  let bodyHtml = '<div class="lbl">结论</div><div class="conclusion">' + badged(concl) + '</div>';
+  if (rest) bodyHtml += '<div class="lbl">书中依据与展开</div><div class="explain">' + badged(rest) + '</div>';
+  out.innerHTML = banner + bodyHtml + hitsHtml(d);
+}
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
   const q = document.getElementById('q').value.trim();
   if (!q) return;
-  const status = document.getElementById('status'), out = document.getElementById('out');
-  status.innerHTML = '<span class="spin"></span>检索证据、生成回答、校验引用……';
   out.innerHTML = '';
-  const r = await fetch('/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
-  const d = await r.json();
-  status.innerHTML = '';
-  if (d.refused) {
-    out.innerHTML = '<div class="banner refuse">＋ ' + esc(d.reason) + '</div>';
-  } else {
-    let banner = '';
-    if (d.citation_check.valid)
-      banner = '<div class="banner ok">✓ 引用校验通过：' + d.citation_check.cited.length + ' 个引用均指向下方检索证据' + (d.citation_check.retried ? '（经一次纠正重试）' : '') + '</div>';
-    else
-      banner = '<div class="banner bad">⚠ 引用未通过核验：' + esc(d.citation_check.unknown.join('、') || '回答缺少引用') + '。请对照下方证据阅读。</div>';
-    const [concl, rest] = splitConclusion(d.answer);
-    let bodyHtml = '<div class="lbl">结论</div><div class="conclusion">' + badged(concl) + '</div>';
-    if (rest) bodyHtml += '<div class="lbl">书中依据与展开</div><div class="explain">' + badged(rest) + '</div>';
-    out.innerHTML = banner + bodyHtml;
+  showSteps();
+  try {
+    // Step 1: retrieval + gate — real progress, not a fake timer.
+    const rr = await fetch('/retrieve', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
+    const rd = await rr.json();
+    if (rd.refused) {
+      setStep(3);          // all steps collapse
+      skipSteps(1);        // generation/verification never ran — mark skipped
+      renderRefusal(rd);
+      hideSteps();
+      return;
+    }
+    setStep(1);
+    // Step 2: generation (+ verification inside the same response).
+    const r = await fetch('/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
+    const d = await r.json();
+    setStep(2);
+    setTimeout(() => { setStep(3); renderAnswer(d); hideSteps(); }, 500);
+  } catch (err) {
+    stepsEl.innerHTML = '<div class="banner bad">请求失败：' + esc(String(err)) + '</div>';
   }
-  out.innerHTML += '<div class="lbl">检索依据（绿色为答案实际引用）</div>' +
-    d.hits.map(h => '<div class="hit' + (h.cited ? ' cited' : '') + '"><div class="meta">' +
-      esc(h.ref) + ' ｜ 章节 ' + esc(h.chapter) + (h.section ? ' ｜ ' + esc(h.section) : '') +
-      ' ｜ 得分 ' + h.score + ' ｜ 覆盖 ' + Math.round(h.coverage * 100) + '%</div>' +
-      esc(h.text) + '</div>').join('');
 };
 </script>
 </body>
@@ -201,6 +258,21 @@ def create_app(**config):
         return answer_question(question, k=k,
                                _state=app.state.rag_state,
                                **app.state.rag_config)
+
+    @app.post("/retrieve")
+    def retrieve(payload: dict):
+        question = str(payload.get("question") or "").strip()
+        if not question:
+            return JSONResponse({"error": "问题不能为空"}, status_code=400)
+        try:
+            k = int(payload.get("k", 3))
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "k 必须是整数"}, status_code=400)
+        if k < 1:
+            return JSONResponse({"error": "k 必须大于 0"}, status_code=400)
+        cfg = {key: app.state.rag_config[key]
+               for key in ("data", "model", "index", "chapter") if key in app.state.rag_config}
+        return retrieve_only(question, k=k, _state=app.state.rag_state, **cfg)
 
     @app.on_event("startup")
     def warm():
