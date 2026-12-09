@@ -80,39 +80,68 @@ PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>《人生的智慧》问答</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
  body{font-family:-apple-system,"PingFang SC",sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#222}
- h1{font-size:1.3rem} form{display:flex;gap:.5rem;margin:1rem 0}
+ header{display:flex;align-items:center;gap:.8rem;margin-bottom:1rem}
+ header img{width:44px;height:44px}
+ h1{font-size:1.25rem;margin:0}
+ .tagline{color:#777;font-size:.85rem;margin:.15rem 0 0}
+ form{display:flex;gap:.5rem;margin:1.2rem 0}
  input{flex:1;padding:.6rem;border:1px solid #ccc;border-radius:6px;font-size:1rem}
  button{padding:.6rem 1.2rem;border:0;border-radius:6px;background:#222;color:#fff;font-size:1rem;cursor:pointer}
- #status{margin:.5rem 0;color:#666;font-size:.9rem}
+ #status{margin:.5rem 0;color:#666;font-size:.9rem;min-height:1.4em}
+ .spin{width:14px;height:14px;border:2px solid #d5d5d5;border-top-color:#222;border-radius:50%;
+       animation:rot .8s linear infinite;display:inline-block;vertical-align:-2px;margin-right:.5em}
+ @keyframes rot{to{transform:rotate(360deg)}}
  .banner{padding:.7rem 1rem;border-radius:6px;margin:1rem 0;font-size:.95rem}
  .ok{background:#e8f6ec;color:#1a7f37;border:1px solid #b6e2c3}
  .bad{background:#fdeeee;color:#b42318;border:1px solid #f3c2c2}
  .refuse{background:#fff7e6;color:#92600b;border:1px solid #f0d9a8}
- #answer{font-size:1.05rem;line-height:1.8;white-space:pre-wrap}
+ .lbl{font-size:.78rem;color:#888;margin:1.2rem 0 .4rem;letter-spacing:.05em}
+ .conclusion{background:#f4fbf6;border-left:3px solid #1a7f37;border-radius:0 8px 8px 0;
+             padding:.8rem 1rem;font-size:1.08rem;line-height:1.8}
+ .explain{line-height:1.9;font-size:1rem;color:#333;white-space:pre-wrap}
+ .cite{color:#1a7f37;font-size:.78em;background:#eef7f0;padding:.05em .35em;border-radius:4px;word-break:break-all}
  .hit{border:1px solid #e2e2e2;border-radius:8px;padding:.8rem 1rem;margin:.6rem 0;font-size:.92rem}
  .hit.cited{border-color:#1a7f37;background:#f4fbf6}
  .meta{color:#888;font-size:.8rem;margin-bottom:.3rem}
- .ex{color:#b42318;font-size:.85rem}
 </style>
 </head>
 <body>
-<h1>叔本华《人生的智慧》前三章 · 有据可查的问答</h1>
+<header>
+  <img src="/icon.svg" alt="钟摆与沙漏">
+  <div><h1>叔本华《人生的智慧》前三章 · 有据可查的问答</h1>
+  <p class="tagline">只依据书本回答；每个论断标注出处，引用经过程序校验</p></div>
+</header>
 <form id="f"><input id="q" placeholder="例如：叔本华用钟摆比喻说明什么？" autofocus><button>提问</button></form>
 <div id="status"></div>
 <div id="out"></div>
 <script>
 const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+// Citation tokens look like [file.txt#stem:017] / [stem:017] / [file#017].
+const CITE = /\\[[^\\]]*(?:#\\d|:\\d{2,})[^\\]]*\\]/g;
+const badged = s => esc(s).replace(CITE, m => '<span class="cite">' + m + '</span>');
+function splitConclusion(text) {
+  // The prompt asks the model to answer directly first, then explain. Take the
+  // first sentence (extending over any citation attached to it) as conclusion.
+  const m = text.match(/^[^。！？]*[。！？]/);
+  if (!m) return [text, ''];
+  let end = m[0].length;
+  const tail = text.slice(end).match(/^\\s*(\\[[^\\]]*\\])/);
+  if (tail) end += tail[0].length;
+  return [text.slice(0, end), text.slice(end).trim()];
+}
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
   const q = document.getElementById('q').value.trim();
   if (!q) return;
   const status = document.getElementById('status'), out = document.getElementById('out');
-  status.textContent = '检索与核验中……'; out.innerHTML = '';
+  status.innerHTML = '<span class="spin"></span>检索证据、生成回答、校验引用……';
+  out.innerHTML = '';
   const r = await fetch('/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
   const d = await r.json();
-  status.textContent = '';
+  status.innerHTML = '';
   if (d.refused) {
     out.innerHTML = '<div class="banner refuse">＋ ' + esc(d.reason) + '</div>';
   } else {
@@ -121,9 +150,12 @@ document.getElementById('f').onsubmit = async e => {
       banner = '<div class="banner ok">✓ 引用校验通过：' + d.citation_check.cited.length + ' 个引用均指向下方检索证据' + (d.citation_check.retried ? '（经一次纠正重试）' : '') + '</div>';
     else
       banner = '<div class="banner bad">⚠ 引用未通过核验：' + esc(d.citation_check.unknown.join('、') || '回答缺少引用') + '。请对照下方证据阅读。</div>';
-    out.innerHTML = banner + '<div id="answer">' + esc(d.answer) + '</div>';
+    const [concl, rest] = splitConclusion(d.answer);
+    let bodyHtml = '<div class="lbl">结论</div><div class="conclusion">' + badged(concl) + '</div>';
+    if (rest) bodyHtml += '<div class="lbl">书中依据与展开</div><div class="explain">' + badged(rest) + '</div>';
+    out.innerHTML = banner + bodyHtml;
   }
-  out.innerHTML += '<h2 style="font-size:1rem;margin-top:1.5rem">检索依据（绿色为答案实际引用）</h2>' +
+  out.innerHTML += '<div class="lbl">检索依据（绿色为答案实际引用）</div>' +
     d.hits.map(h => '<div class="hit' + (h.cited ? ' cited' : '') + '"><div class="meta">' +
       esc(h.ref) + ' ｜ 章节 ' + esc(h.chapter) + (h.section ? ' ｜ ' + esc(h.section) : '') +
       ' ｜ 得分 ' + h.score + ' ｜ 覆盖 ' + Math.round(h.coverage * 100) + '%</div>' +
@@ -146,6 +178,12 @@ def create_app(**config):
     @app.get("/", response_class=HTMLResponse)
     def index():
         return PAGE
+
+    @app.get("/icon.svg")
+    def icon():
+        from fastapi.responses import FileResponse
+        return FileResponse(Path(__file__).resolve().parent / "static" / "icon.svg",
+                              media_type="image/svg+xml")
 
     @app.post("/ask")
     def ask(payload: dict):

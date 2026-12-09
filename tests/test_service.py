@@ -58,6 +58,7 @@ def test_http_roundtrip(monkeypatch):
     app = service.create_app()
     with TestClient(app) as client:  # triggers startup (loads model once)
         assert "人生的智慧" in client.get("/").text
+        assert client.get("/icon.svg").status_code == 200
         bad = client.post("/ask", json={"question": "  "})
         assert bad.status_code == 400
         r = client.post("/ask", json={"question": "叔本华用钟摆比喻说明什么？"})
