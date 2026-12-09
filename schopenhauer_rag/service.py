@@ -126,10 +126,10 @@ PAGE = """<!DOCTYPE html>
  .ok{background:#e8f6ec;color:#1a7f37;border:1px solid #b6e2c3}
  .bad{background:#fdeeee;color:#b42318;border:1px solid #f3c2c2}
  .refuse{background:#fff7e6;color:#92600b;border:1px solid #f0d9a8}
- .lbl{font-size:.78rem;color:#888;margin:1.2rem 0 .4rem;letter-spacing:.05em}
- .conclusion{background:#f4fbf6;border-left:3px solid #1a7f37;border-radius:0 8px 8px 0;
-             padding:.8rem 1rem;font-size:1.08rem;line-height:1.8}
- .explain{line-height:1.9;font-size:1rem;color:#333;white-space:pre-wrap}
+ .ans{background:#faf7f0;border:1px solid #eee5d3;border-radius:10px;
+      padding:1.1rem 1.25rem;margin:1rem 0 1.2rem;font-size:1rem;line-height:1.95;color:#2a2a2a}
+ .ans strong.lead{font-size:1.08rem;color:#181818}
+ .src-title{font-size:.82rem;color:#a8a8a8;margin:1rem 0 .3rem}
  .cite{color:#1a7f37;font-size:.78em;background:#eef7f0;padding:.05em .35em;border-radius:4px;word-break:break-all}
  .hit{border:1px solid #e2e2e2;border-radius:8px;padding:.8rem 1rem;margin:.6rem 0;font-size:.92rem}
  .hit.cited{border-color:#1a7f37;background:#f4fbf6}
@@ -172,7 +172,7 @@ const setStep = n => { [...stepsEl.children].forEach((el, i) => {
 const skipSteps = from => { [...stepsEl.children].forEach((el, i) => {
   if (i >= from) el.className = 'step skip'; }); };
 const hideSteps = () => { setTimeout(() => { stepsEl.innerHTML = ''; }, 650); };
-const hitsHtml = d => '<div class="lbl">检索依据（绿色为答案实际引用）</div>' +
+const hitsHtml = d => '<div class="src-title">检索依据 · 绿色为答案实际引用</div>' +
   d.hits.map(h => '<div class="hit' + (h.cited ? ' cited' : '') + '"><div class="meta">' +
     esc(h.ref) + ' ｜ 章节 ' + esc(h.chapter) + (h.section ? ' ｜ ' + esc(h.section) : '') +
     ' ｜ 得分 ' + h.score + ' ｜ 覆盖 ' + Math.round(h.coverage * 100) + '%</div>' +
@@ -187,8 +187,8 @@ function renderAnswer(d) {
   else
     banner = '<div class="banner bad">⚠ 引用未通过核验：' + esc(d.citation_check.unknown.join('、') || '回答缺少引用') + '。请对照下方证据阅读。</div>';
   const [concl, rest] = splitConclusion(d.answer);
-  let bodyHtml = '<div class="lbl">结论</div><div class="conclusion">' + badged(concl) + '</div>';
-  if (rest) bodyHtml += '<div class="lbl">书中依据与展开</div><div class="explain">' + badged(rest) + '</div>';
+  const bodyHtml = '<div class="ans"><strong class="lead">' + badged(concl) + '</strong>' +
+    (rest ? ' ' + badged(rest) : '') + '</div>';
   out.innerHTML = banner + bodyHtml + hitsHtml(d);
 }
 document.getElementById('f').onsubmit = async e => {
