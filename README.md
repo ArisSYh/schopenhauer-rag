@@ -14,6 +14,8 @@ Most demo RAG systems optimize the happy path. This project optimizes the paths 
 
 ## Demo
 
+![Demo: ask a question, get an answer whose citation is verified at runtime; out-of-scope questions are refused by the gate](docs/demo.gif)
+
 Ask a question, get an answer with a citation that has been machine-verified against the retrieved evidence:
 
 ```text
